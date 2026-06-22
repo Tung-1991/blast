@@ -1,0 +1,12 @@
+blastvenv/
+__pycache__/
+*.pyc
+data/logs/*
+data/models/*
+data/screenshots/*
+config/user_shapes.json
+config/settings.json
+!data/logs/.gitkeep
+!data/models/.gitkeep
+!data/screenshots/.gitkeep
+.pytest_cache/

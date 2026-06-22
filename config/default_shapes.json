@@ -1,0 +1,61 @@
+{
+  "_comment": "Standard Block Blast pieces. One entry per orientation (the game never rotates). The solver accepts arbitrary masks, so this list is for preview/match/normalize only and can be extended via the Add Shape editor.",
+  "shapes": [
+    { "name": "1x1", "cells": [[1]] },
+
+    { "name": "1x2", "cells": [[1, 1]] },
+    { "name": "2x1", "cells": [[1], [1]] },
+
+    { "name": "1x3", "cells": [[1, 1, 1]] },
+    { "name": "3x1", "cells": [[1], [1], [1]] },
+
+    { "name": "1x4", "cells": [[1, 1, 1, 1]] },
+    { "name": "4x1", "cells": [[1], [1], [1], [1]] },
+
+    { "name": "1x5", "cells": [[1, 1, 1, 1, 1]] },
+    { "name": "5x1", "cells": [[1], [1], [1], [1], [1]] },
+
+    { "name": "2x2", "cells": [[1, 1], [1, 1]] },
+    { "name": "3x3", "cells": [[1, 1, 1], [1, 1, 1], [1, 1, 1]] },
+
+    { "name": "2x3", "cells": [[1, 1, 1], [1, 1, 1]] },
+    { "name": "3x2", "cells": [[1, 1], [1, 1], [1, 1]] },
+
+    { "name": "corner_tl", "cells": [[1, 1], [1, 0]] },
+    { "name": "corner_tr", "cells": [[1, 1], [0, 1]] },
+    { "name": "corner_bl", "cells": [[1, 0], [1, 1]] },
+    { "name": "corner_br", "cells": [[0, 1], [1, 1]] },
+
+    { "name": "T_up", "cells": [[1, 1, 1], [0, 1, 0]] },
+    { "name": "T_down", "cells": [[0, 1, 0], [1, 1, 1]] },
+    { "name": "T_left", "cells": [[0, 1], [1, 1], [0, 1]] },
+    { "name": "T_right", "cells": [[1, 0], [1, 1], [1, 0]] },
+
+    { "name": "S_h", "cells": [[0, 1, 1], [1, 1, 0]] },
+    { "name": "S_v", "cells": [[1, 0], [1, 1], [0, 1]] },
+    { "name": "Z_h", "cells": [[1, 1, 0], [0, 1, 1]] },
+    { "name": "Z_v", "cells": [[0, 1], [1, 1], [1, 0]] },
+
+    { "name": "L_0", "cells": [[1, 0], [1, 0], [1, 1]] },
+    { "name": "L_90", "cells": [[1, 1, 1], [1, 0, 0]] },
+    { "name": "L_180", "cells": [[1, 1], [0, 1], [0, 1]] },
+    { "name": "L_270", "cells": [[0, 0, 1], [1, 1, 1]] },
+
+    { "name": "J_0", "cells": [[0, 1], [0, 1], [1, 1]] },
+    { "name": "J_90", "cells": [[1, 0, 0], [1, 1, 1]] },
+    { "name": "J_180", "cells": [[1, 1], [1, 0], [1, 0]] },
+    { "name": "J_270", "cells": [[1, 1, 1], [0, 0, 1]] },
+
+    { "name": "bigL_0", "cells": [[1, 0, 0], [1, 0, 0], [1, 1, 1]] },
+    { "name": "bigL_90", "cells": [[1, 1, 1], [1, 0, 0], [1, 0, 0]] },
+    { "name": "bigL_180", "cells": [[1, 1, 1], [0, 0, 1], [0, 0, 1]] },
+    { "name": "bigL_270", "cells": [[0, 0, 1], [0, 0, 1], [1, 1, 1]] },
+
+    { "name": "plus", "cells": [[0, 1, 0], [1, 1, 1], [0, 1, 0]] },
+
+    { "name": "diag2_fwd", "cells": [[0, 1], [1, 0]] },
+    { "name": "diag2_back", "cells": [[1, 0], [0, 1]] },
+    { "name": "diag3_fwd", "cells": [[0, 0, 1], [0, 1, 0], [1, 0, 0]] },
+    { "name": "diag3_back", "cells": [[1, 0, 0], [0, 1, 0], [0, 0, 1]] }
+  ]
+}
