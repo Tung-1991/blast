@@ -82,6 +82,8 @@ captures a screenshot and opens the one-time dialog: draw **4 boxes in order** �
 - **Auto** — poll LDPlayer every ~1.5s and auto-regenerate when a new triplet appears, so
   you don't press Scan every round. The board box is auto-detected each scan, so it adapts
   to themes/layouts that move the board.
+- **Theme button** (🌙 Tối / ☀ Sáng) — toggle the dark/light UI live; the choice is saved
+  to `config/settings.json` (`"ui_theme"`).
 - Click any **board cell** to toggle empty/filled, or fix a **piece** mini-grid. Cells the
   vision is unsure about show `?`. Then press **Gen Gợi Ý**.
 - The route shows three sequential 8×8 maps with the real piece footprints (`①②③`); each

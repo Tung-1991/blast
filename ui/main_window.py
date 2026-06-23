@@ -57,10 +57,13 @@ class MainWindow(QMainWindow):
         self.calibration = Calibration.from_dict(self.settings.get("calibration"))
         self._capture = None    # built lazily on first scan
 
+        self._dark = self.settings.get("ui_theme", "dark") != "light"
         tabs = QTabWidget()
         self.radar = RadarTab(
             self.controller, pre_scan=self._pre_scan,
-            auto_interval_ms=self.settings.get("auto_interval_ms", 1500))
+            auto_interval_ms=self.settings.get("auto_interval_ms", 1500),
+            on_toggle_theme=self.toggle_theme)
+        self.radar.set_theme_label(self._dark)
         self.train_tab = ShapeTrainTab(self.library, self.logger, self.registry,
                                        train_fn=self._train)
         tabs.addTab(self.radar, "Radar")
@@ -121,11 +124,43 @@ class MainWindow(QMainWindow):
             self.settings["calibration"] = self.calibration.to_dict()
             self._save_settings()
 
-        stability = self.settings.get("vision", {}).get("stability_frames", 2)
+        stability = self.settings.get("vision", {}).get("stability_frames", 1)
         self.controller.scanner = LiveScanner(
             capture, self._calib_provider, self.vision_cfg, stability_frames=stability,
             library=self.library)
+        if self.radar.dragctl is None:
+            self.radar.dragctl = self._build_dragctl(capture)
         return True
+
+    def _build_dragctl(self, capture):
+        """DragController for "Tự chơi" auto-play. Lift (drop offset) loads from settings
+        and self-calibrates as it plays."""
+        from controller import DragController
+        inp = self.settings.get("input", {})
+        lift = tuple(inp.get("lift", [0.0, 0.0]))
+        return DragController(
+            capture.adb.swipe, lift=lift, save_lift=self._save_lift,
+            settle_s=inp.get("settle_s", 0.55), drag_ms=inp.get("drag_ms", 320),
+            max_retry=inp.get("max_retry", 3))
+
+    def _save_lift(self, lift):
+        self.settings.setdefault("input", {})["lift"] = [round(float(lift[0]), 1),
+                                                         round(float(lift[1]), 1)]
+        self._save_settings()
+
+    def toggle_theme(self) -> bool:
+        """Flip dark/light at runtime, persist it, and repaint every widget. Returns
+        the new is_dark state (for the button label)."""
+        from PySide6.QtWidgets import QApplication, QWidget
+        from widgets import apply_app_theme
+        self._dark = not self._dark
+        apply_app_theme(QApplication.instance(), self._dark)
+        self.settings["ui_theme"] = "dark" if self._dark else "light"
+        self._save_settings()
+        for w in self.findChildren(QWidget):     # CellGrids read module colours -> repaint
+            w.update()
+        self.update()
+        return self._dark
 
     def closeEvent(self, event):
         """Clean shutdown: stop the Auto thread before the window is destroyed."""

@@ -146,13 +146,16 @@ class Route:
 # Scorers let Exact (heuristic) and Adaptive (learned value) plug in different
 # terminal-board evaluators without changing the rule engine.
 TerminalScorer = Callable[[int], float]
-ClearReward = Callable[[ClearInfo], float]
+ClearReward = Callable[[ClearInfo, int], float]   # (clear, combo_before) -> points
 
 
-def _default_clear_reward(info: ClearInfo) -> float:
-    # Quadratic in lines so multi-line combos dominate (mirrors in-game scoring).
-    lines = info.total_lines
-    return float(lines * lines * 8)
+def _default_clear_reward(info: ClearInfo, combo: int) -> float:
+    """Real Block Blast scoring: super-linear in simultaneous lines, multiplied by the
+    combo streak. ``combo`` is the number of consecutive prior clearing placements. This
+    makes the search value a 4-line nuke and consecutive clears far above nibbling."""
+    from score_model import DEFAULT_SCORE, step_score
+    points, _new_combo = step_score(combo, info.total_lines, 0, DEFAULT_SCORE)
+    return points
 
 
 @dataclass
@@ -170,6 +173,7 @@ def solve_three_pieces(
     terminal_scorer: TerminalScorer,
     clear_reward: ClearReward = _default_clear_reward,
     beam_width: Optional[int] = None,
+    start_combo: int = 0,
 ) -> Route:
     """Find the best ordering + placements for the three current pieces.
 
@@ -187,16 +191,16 @@ def solve_three_pieces(
             slots[name] = shape
     total = len(slots)
 
-    memo: dict[tuple[int, frozenset], _Result] = {}
+    memo: dict[tuple[int, frozenset, int], _Result] = {}
 
-    def search(cur_board: int, remaining: frozenset) -> _Result:
-        key = (cur_board, remaining)
+    def search(cur_board: int, remaining: frozenset, combo: int) -> _Result:
+        key = (cur_board, remaining, combo)
         cached = memo.get(key)
         if cached is not None:
             return cached
 
         # Build the children first so a beam can pre-rank them cheaply.
-        children = []  # (prekey, move, cleared_board, next_remaining)
+        children = []  # (prekey, move, cleared_board, next_remaining, new_combo, reward)
         for slot in remaining:
             shape = slots[slot]
             for row, col, placement in generate_legal_placements(cur_board, shape):
@@ -206,20 +210,22 @@ def solve_three_pieces(
                     piece_slot=slot, shape=shape, row=row, col=col,
                     board_before=cur_board, board_after=cleared_board, clear=info,
                 )
+                new_combo = combo + 1 if info.total_lines > 0 else 0
+                reward = clear_reward(info, combo)   # points earned by THIS placement
                 openness = N_CELLS - bin(cleared_board).count("1")
                 children.append(((info.total_lines, openness), move, cleared_board,
-                                 remaining - {slot}))
+                                 remaining - {slot}, new_combo, reward))
 
         if beam_width is not None and len(children) > beam_width:
             children.sort(key=lambda ch: ch[0], reverse=True)
             children = children[:beam_width]
 
         best: Optional[_Result] = None
-        for _prekey, move, cleared_board, next_remaining in children:
-            sub = search(cleared_board, next_remaining)
+        for _prekey, move, cleared_board, next_remaining, new_combo, reward in children:
+            sub = search(cleared_board, next_remaining, new_combo)
             cand = _Result(
                 placed=1 + sub.placed,
-                score=clear_reward(move.clear) + sub.score,
+                score=reward + sub.score,
                 moves=[move] + sub.moves,
             )
             if best is None or (cand.placed, cand.score) > (best.placed, best.score):
@@ -232,7 +238,7 @@ def solve_three_pieces(
         memo[key] = best
         return best
 
-    result = search(board, frozenset(slots.keys()))
+    result = search(board, frozenset(slots.keys()), start_combo)
     full = result.placed == total and total > 0
     note = "" if full else (
         "No full route: 0 pieces placeable." if result.placed == 0

@@ -228,12 +228,21 @@ def _foreground_mask(crop: np.ndarray) -> np.ndarray:
 
 def _piece_sub(crop: np.ndarray) -> "Optional[np.ndarray]":
     """Foreground mask cropped to the piece bounding box (uint8 0/1), or None if empty."""
+    sg = _piece_sub_gray(crop)
+    return sg[0] if sg is not None else None
+
+
+def _piece_sub_gray(crop: np.ndarray):
+    """Return (mask-bbox uint8 0/1, grayscale-bbox) for the piece, or None if empty.
+    The grayscale is used for internal-bevel pitch detection on solid pieces."""
     mask = _foreground_mask(crop)
     ys, xs = np.nonzero(mask)
     if len(xs) < (mask.size * 0.01):
         return None
     x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
-    return (mask[y0:y1, x0:x1] > 0).astype(np.uint8)
+    sub = (mask[y0:y1, x0:x1] > 0).astype(np.uint8)
+    gray = cv2.cvtColor(crop[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY).astype(np.float32)
+    return sub, gray
 
 
 def _cluster_count(vals, gap) -> int:
@@ -243,6 +252,34 @@ def _cluster_count(vals, gap) -> int:
         if b - a > gap:
             n += 1
     return n
+
+
+def _bevel_pitch(gray: np.ndarray) -> "Optional[float]":
+    """Detect the cell pitch of a SOLID piece via the periodicity of its internal bevel
+    lines (autocorrelation of the edge projection). Catches 2x2/3x3 that don't split
+    into separate components, so they aren't misread as a single 1x1 cell."""
+    h, w = gray.shape
+    if h < 30 or w < 30:
+        return None
+    periods = []
+    for is_x, n in ((True, w), (False, h)):
+        sob = np.abs(cv2.Sobel(gray, cv2.CV_32F, 1 if is_x else 0, 0 if is_x else 1, ksize=3))
+        prof = sob.sum(axis=0 if is_x else 1).astype(np.float64)
+        prof = prof - prof.mean()
+        if not np.any(prof):
+            periods.append(None); continue
+        ac = np.correlate(prof, prof, "full")[len(prof) - 1:]
+        lo, hi = max(20, int(n * 0.17)), int(n * 0.6) + 1
+        if hi <= lo or ac[0] <= 0:
+            periods.append(None); continue
+        lag = lo + int(np.argmax(ac[lo:hi]))
+        periods.append(float(lag) if ac[lag] > 0.25 * ac[0] else None)
+    px, py = periods
+    # Only trust the bevel pitch when BOTH axes find the SAME period (a real square cell
+    # grid, e.g. a solid 2x2/3x3). Disagreement = noise/thin bar -> defer to divisor.
+    if px is not None and py is not None and abs(px - py) <= 0.25 * max(px, py):
+        return (px + py) / 2
+    return None
 
 
 def _cell_pitch_prior(subs: list) -> "Optional[float]":
@@ -270,25 +307,33 @@ def _cell_pitch_prior(subs: list) -> "Optional[float]":
 
 
 def _unit_candidates(subs: list) -> list:
-    """Cell sizes u for which every piece bbox dimension is ~an integer multiple of u."""
+    """Cell sizes u for which EVERY piece bbox dimension is ~an integer multiple of u.
+
+    Uses the MAX rounding error (not the mean): a wrong unit that fits some dims but
+    badly misses others (e.g. fits the 161s as 2 cells but not the 107s) must be
+    rejected — averaging would let it slip through and over-estimate the cell size."""
     dims = []
     for s in subs:
         dims += [s.shape[1], s.shape[0]]
     lo = min(dims)
     out = [u for u in range(25, lo + 1)
            if all(round(d / u) >= 1 for d in dims)
-           and np.mean([abs(d / u - round(d / u)) for d in dims]) < 0.12]
+           and max(abs(d / u - round(d / u)) for d in dims) < 0.15]
     return out or [float(lo)]
 
 
-def _estimate_unit(subs: list) -> float:
+def _estimate_unit(subs: list, grays: "Optional[list]" = None) -> float:
     """One cell-pitch for the whole frame (all 3 pieces share the same cell size).
 
-    Combines a measured cell-size prior (from pieces that split into clean square cells,
-    e.g. diagonals) with the common-divisor of all bbox dims (robust for solids). The
-    prior disambiguates cases like a 3x3 whose bbox alone looks like a single big cell."""
+    Priors (in order): clean split cells (diagonals/gapped), then internal bevel
+    periodicity (solid 2x2/3x3). The prior picks among the common-divisor candidates
+    (cell sizes that divide every bbox evenly). Without any prior, the largest divisor."""
     cands = _unit_candidates(subs)
     prior = _cell_pitch_prior(subs)
+    if prior is None and grays:
+        bevels = [b for g in grays if (b := _bevel_pitch(g)) is not None]
+        if bevels:
+            prior = float(np.median(bevels))
     if prior is not None:
         return float(min(cands, key=lambda u: abs(u - prior)))
     return float(max(cands))            # no prior -> largest divisor (true cell, not a sub-multiple)
@@ -338,16 +383,18 @@ def recognize_pieces(crops: list, cfg: VisionConfig,
     than per-piece guessing). ``crops[i]`` is a BGR crop or None (empty slot). Returns a
     list aligned to ``crops`` of Shape|None."""
     subs = {}
+    grays = {}
     for i, crop in enumerate(crops):
         if crop is None:
             continue
-        s = _piece_sub(crop)
-        if s is not None:
-            subs[i] = s
+        sg = _piece_sub_gray(crop)
+        if sg is not None:
+            subs[i], grays[i] = sg
     if not subs:
         return [None] * len(crops)
 
-    unit = _estimate_unit(list(subs.values()))
+    sub_list = list(subs.values())
+    unit = _choose_unit(sub_list, list(grays.values()), library)
     result = [None] * len(crops)
     for i, sub in subs.items():
         bh, bw = sub.shape
@@ -355,6 +402,62 @@ def recognize_pieces(crops: list, cfg: VisionConfig,
         nc = max(1, min(5, round(bw / unit)))
         result[i] = _snap_to_library(_fills_grid(sub, nr, nc), library)
     return result
+
+
+def _unit_quality(subs: list, unit: float, library) -> int:
+    """How many of the pieces snap to a REAL library shape at this cell-pitch. A too-small
+    unit inflates a piece into a 10-14 cell blob that matches nothing (score 0); the true
+    cell size makes every piece a valid Block Blast shape. (Cell count is not scored — both
+    a solid 2x2 and a solid 3x3 are valid; the geometric prior disambiguates those.)"""
+    if library is None:
+        return 0
+    lib_keys = {e.shape.normalized_key() for e in library.entries}
+    good = 0
+    for sub in subs:
+        bh, bw = sub.shape
+        nr, nc = round(bh / unit), round(bw / unit)
+        if not (1 <= nr <= 5 and 1 <= nc <= 5):
+            continue
+        shape = _snap_to_library(_fills_grid(sub, nr, nc), library)
+        if shape is not None and shape.normalized_key() in lib_keys:
+            good += 1
+    return good
+
+
+def _choose_unit(subs: list, grays: list, library) -> float:
+    """Pick the shared cell-pitch. Two signals combine: (1) the GAME CONSTRAINT — try every
+    plausible cell size (each bbox dim / 1..5) and keep those that make the most pieces snap
+    to real library shapes (rejects beveled-block sub-multiples that inflate a piece into a
+    blob); (2) the geometric prior (clean-cell gaps, else bevel period) — among the
+    library-valid candidates, pick the one closest to it (disambiguates solid 2x2 vs 3x3).
+    Falls back to the geometric estimate when there is no library."""
+    if library is None:
+        return _estimate_unit(subs, grays)
+    dims = [d for s in subs for d in (s.shape[0], s.shape[1])]
+    cands = sorted({round(d / n) for d in dims for n in range(1, 6) if 24 <= d / n <= 120})
+    if not cands:
+        return _estimate_unit(subs, grays)
+
+    quality = {u: _unit_quality(subs, u, library) for u in cands}
+    best = max(quality.values())
+    if best == 0:                               # nothing snaps to a real shape -> geometry
+        return _estimate_unit(subs, grays)
+    valid = [u for u in cands if quality[u] == best]
+
+    def max_err(u):
+        return max(abs(d / u - round(d / u)) for d in dims)
+
+    # The true cell makes EVERY bbox dim ~an integer number of cells -> lowest rounding
+    # error. This fixes 1xN bars read one cell too long/short (a too-small unit splits a
+    # 1x4 into a still-valid 1x5). The one case it can't tell apart is a lone solid square
+    # (a 3x3 bbox is exactly divisible by both the 2- and 3-cell pitch) -> defer to the
+    # gap-based pitch, but ONLY when that pitch points to a clean-fitting candidate.
+    struct = _cell_pitch_prior(subs)
+    if struct is not None:
+        u_s = min(valid, key=lambda u: abs(u - struct))
+        if max_err(u_s) < 0.18:
+            return float(u_s)
+    return float(min(valid, key=lambda u: (max_err(u), -u)))
 
 
 def recognize_piece(piece_crop: np.ndarray, cfg: VisionConfig,
@@ -367,8 +470,12 @@ def recognize_piece(piece_crop: np.ndarray, cfg: VisionConfig,
 class VisionResult:
     board: BoardState
     pieces: list[Optional[Shape]]
-    screen_state: str   # "playing" | "uncertain"
+    screen_state: str   # "playing" | "uncertain" | "no_board"
     confidence: float
+    board_region: "Optional[tuple]" = None     # (x,y,w,h) board box used for this frame
+    piece_regions: "Optional[list]" = None      # per-slot (x,y,w,h) tray box or None
+    # ^ geometry exposed so auto-play drags using the exact pixels it read.
+    score: "Optional[int]" = None               # OCR'd on-screen score (None if unreadable)
 
 
 def recognize(board_crop: np.ndarray, piece_crops: list[np.ndarray],

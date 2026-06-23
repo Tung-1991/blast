@@ -58,6 +58,7 @@ class HeuristicConfig:
     density_penalty: float = 18.0
     lookahead_weight: float = 0.4   # Mode 2 only: weight of the future-piece look-ahead
     near_line_bonus: float = 1.8    # reward rows/cols that are nearly full (combo setup)
+    setup_cluster_bonus: float = 0.0  # reward near-full rows x cols (a piece nukes many)
 
 
 def _empty_bitboard(board: int) -> int:
@@ -150,19 +151,25 @@ class Heuristic:
         value += cfg.big_room_3x3 * min(flex["3x3"], 4)
         value += cfg.long_room_1x5 * min(flex["1x5"] + flex["5x1"], 6)
 
-        # Combo setup: reward rows/columns that are nearly full (6-7 of 8) so the
-        # bot leaves the board "poised to clear" instead of scattering blocks. Full
-        # lines are already cleared away, so this only sees lines worth completing.
+        # Combo setup: reward rows/columns that are nearly full (6-7 of 8) so the bot
+        # leaves the board "poised to clear" instead of scattering blocks. Full lines are
+        # already cleared away, so this only sees lines worth completing.
         near = 0
+        near_rows = near_cols = 0
         for r in range(BOARD_SIZE):
             f = bin(board & ROW_MASKS[r]).count("1")
             if f >= 6:
                 near += f - 5
+                near_rows += 1
         for c in range(BOARD_SIZE):
             f = bin(board & COL_MASKS[c]).count("1")
             if f >= 6:
                 near += f - 5
+                near_cols += 1
         value += cfg.near_line_bonus * near
+        # Nuke setup: when several rows AND columns are both near-full, a single well-placed
+        # piece can complete many at once (a big simultaneous clear). Reward that crossing.
+        value += cfg.setup_cluster_bonus * (near_rows * near_cols)
 
         value -= cfg.isolated_hole_penalty * count_isolated_holes(board)
         value -= cfg.dead_corner_penalty * count_dead_corners(board)
@@ -232,6 +239,7 @@ AGGRESSIVE_CONFIG = HeuristicConfig(
     density_penalty=10.0,        # tolerate a denser board to pack + set up combos
     lookahead_weight=0.3,
     near_line_bonus=3.6,         # aggressively complete rows/cols for big clears
+    setup_cluster_bonus=1.0,     # reward near-full rows x cols (poised for a big nuke)
 )
 
 

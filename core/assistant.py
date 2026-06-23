@@ -63,6 +63,9 @@ class AssistantController:
     pieces: list[Optional[Shape]] = field(default_factory=lambda: [None, None, None])
     last_confidence: float = 1.0
     last_screen_state: str = "unknown"
+    board_region: Optional[tuple] = None    # (x,y,w,h) of last scanned board (for drag)
+    piece_regions: Optional[list] = None    # per-slot tray box (for drag source)
+    last_score: Optional[int] = None        # OCR'd on-screen score from the last scan
     user_corrected: bool = False
     adb_calls: int = 0                      # incremented only by scan()
 
@@ -83,6 +86,10 @@ class AssistantController:
         self.pieces = list(vr.pieces)[:3] + [None] * (3 - len(vr.pieces))
         self.last_confidence = vr.confidence
         self.last_screen_state = vr.screen_state
+        self.board_region = vr.board_region
+        self.piece_regions = vr.piece_regions
+        if vr.score is not None:
+            self.last_score = vr.score
         self.user_corrected = False
 
     def scan(self) -> VisionResult:
@@ -151,12 +158,18 @@ class AssistantController:
             return
         pieces_json = [p.to_matrix() if p else None for p in self.pieces]
         route_json = _route_to_json(outcome.route)
+        # Death label: pieces are present + confidently read, but none can be placed.
+        n_present = sum(1 for p in self.pieces if p is not None)
+        survived = not (outcome.route.placed_count == 0 and n_present >= 1
+                        and self.last_confidence >= 0.6)
         self.logger.log_current(
             mode=outcome.effective_mode,
             board=[row[:] for row in self.board.cells],
             pieces=pieces_json,
             route=route_json,
             clears=sum(m.clear.total_lines for m in outcome.route.moves),
+            score=self.last_score,
+            survived=survived,
             confidence=self.last_confidence,
             user_corrected=self.user_corrected,
             verified=self.user_corrected or self.last_confidence >= 0.85,

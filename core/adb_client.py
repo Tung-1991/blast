@@ -1,8 +1,9 @@
 """ADB access for LDPlayer 9.
 
-Read-only: we only capture screenshots. We never tap/swipe into the game (this is
-an assistant, not an auto-player). adb is resolved from config -> PATH -> common
-LDPlayer install dirs, then ``adb connect 127.0.0.1:5555`` is issued before capture.
+Mainly screen capture (the assistant). The optional "Tự chơi" (auto-play) mode also
+issues touch drags via ``input swipe`` — only when the user explicitly enables that
+toggle. adb is resolved from config -> PATH -> common LDPlayer install dirs, then
+``adb connect 127.0.0.1:5555`` is issued before use.
 """
 from __future__ import annotations
 
@@ -97,6 +98,14 @@ class ADBClient:
         """Raw PNG bytes of the current screen (decoded in memory by caller)."""
         return self._run(["-s", self.serial, "exec-out", "screencap", "-p"],
                          binary=True, timeout=30)
+
+    def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 320) -> None:
+        """Touch-drag from (x1,y1) to (x2,y2) over duration_ms. Used by auto-play to drag
+        a piece from the tray onto the board. Long enough that the game reads it as a drag
+        (not a flick)."""
+        self._run(["-s", self.serial, "shell", "input", "swipe",
+                   str(int(x1)), str(int(y1)), str(int(x2)), str(int(y2)),
+                   str(int(duration_ms))], timeout=15)
 
     def is_available(self) -> bool:
         try:
